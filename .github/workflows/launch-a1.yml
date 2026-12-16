@@ -2,10 +2,15 @@ name: Tạo máy Oracle A1
 
 on:
   schedule:
-    # Mỗi lần chạy tự lặp liên tục ~55 phút. Lịch này chỉ để khởi động lại lần chạy mới
-    # (lịch của GitHub hay bị trễ, nên đặt dày để không bị hở lâu).
+    # Mỗi lần chạy tự lặp ~55 phút rồi tự kích hoạt lần chạy kế tiếp (bước "Tự chạy tiếp lần sau").
+    # Lịch này chỉ là dự phòng, phòng khi chuỗi bị đứt (lịch của GitHub hay trễ hoặc không chạy).
     - cron: "*/10 * * * *"
   workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
+    inputs:
+      run_minutes:
+        description: "Lần chạy này lặp bao nhiêu phút (để trống = 55)"
+        required: false
+        default: ""
 
 # Không cho 2 lần chạy chồng lên nhau
 concurrency:
@@ -74,7 +79,7 @@ jobs:
           OCPUS: "2"
           MEMORY_GB: "12"
           BOOT_GB: "200"
-          RUN_MINUTES: "55"       # mỗi lần chạy lặp liên tục bao nhiêu phút
+          RUN_MINUTES: ${{ inputs.run_minutes || '55' }}   # mỗi lần chạy lặp liên tục bao nhiêu phút
           INTERVAL: "90"          # giây giữa 2 lượt thử (đừng để dưới 60)
           NOTIFY_EVERY: "3"       # cứ 3 lượt "hết chỗ" gửi 1 tin Telegram
           BACKOFF_429: "600"      # bị Too Many Requests thì nghỉ 10 phút
@@ -88,6 +93,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable launch-a1.yml --repo "$GITHUB_REPOSITORY"
 
+      # Lịch hẹn giờ của GitHub hay trễ/không chạy → tự kích hoạt lần chạy kế tiếp
+      # (chỉ khi còn đang chờ máy; có máy hoặc gặp lỗi thì chuỗi dừng)
+      - name: Tự chạy tiếp lần sau
+        id: chain
+        if: steps.launch.outputs.status == 'waiting'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run launch-a1.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+
       # Lỗi của chính GitHub Actions (cài đặt hỏng, script dừng bất thường, bị huỷ, quá giờ...)
       # mà script chưa báo qua Telegram
       - name: Báo lỗi CI qua Telegram
@@ -99,7 +113,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           JOB_STATUS: ${{ job.status }}
           OUTCOMES: >-
-            Tải code=${{ steps.checkout.outcome }};Cài Python=${{ steps.python.outcome }};Cài OCI CLI=${{ steps.install.outcome }};Ghi cấu hình OCI=${{ steps.config.outcome }};Thử tạo máy=${{ steps.launch.outcome }};Tự tắt workflow=${{ steps.disable.outcome }}
+            Tải code=${{ steps.checkout.outcome }};Tự chạy tiếp=${{ steps.chain.outcome }};Cài Python=${{ steps.python.outcome }};Cài OCI CLI=${{ steps.install.outcome }};Ghi cấu hình OCI=${{ steps.config.outcome }};Thử tạo máy=${{ steps.launch.outcome }};Tự tắt workflow=${{ steps.disable.outcome }}
         run: |
           if [ -f scripts/tg.sh ]; then
             source scripts/tg.sh

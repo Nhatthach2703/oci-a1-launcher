@@ -2,7 +2,7 @@
 
 Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, không cần mở máy tính hay Cloud Shell.
 
-- **Repo Public (đang dùng):** mỗi lần chạy **tự lặp liên tục khoảng 55 phút**, cứ 90 giây thử 1 lượt (giống script gốc). Hết 55 phút, lịch `*/10` sẽ khởi động lần chạy mới. Nếu Oracle báo "Too Many Requests" thì tự nghỉ 10 phút. Repo Public không giới hạn số phút chạy.
+- **Repo Public (đang dùng):** mỗi lần chạy **tự lặp liên tục khoảng 55 phút**, cứ 90 giây thử 1 lượt (giống script gốc). Hết 55 phút, nó tự kích hoạt lần chạy tiếp theo, nối nhau liên tục cho tới khi có máy. Lịch `*/10` chỉ là dự phòng. Nếu Oracle báo "Too Many Requests" thì tự nghỉ 10 phút. Repo Public không giới hạn số phút chạy.
 - **Repo Private:** chỉ có 2.000 phút/tháng, không đủ để chạy liên tục. Nên để Public.
 
 Sau **mỗi lần chạy**, Telegram nhắn cho bạn:
