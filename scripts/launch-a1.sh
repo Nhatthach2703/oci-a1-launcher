@@ -10,42 +10,75 @@ MEMORY_GB="${MEMORY_GB:-12}"
 BOOT_GB="${BOOT_GB:-200}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-4}"
 INTERVAL="${INTERVAL:-60}"
+CRON_MINUTE="${CRON_MINUTE:-}"   # phút trong lịch chạy mỗi giờ (để báo giờ thử tiếp)
 SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/oci_vps.pub}"
 COMPARTMENT_ID="${OCI_TENANCY:?Thiếu secret OCI_TENANCY_OCID}"
 OUT_FILE="${GITHUB_OUTPUT:-/dev/null}"
 
-# Ẩn thông tin nhạy cảm khỏi log (repo public ai cũng xem được log)
+# shellcheck source=tg.sh
+source "$(dirname "$0")/tg.sh"
+
+# Ẩn thông tin nhạy cảm khỏi log
 mask() { [[ -n "${1:-}" && "${1:-}" != "null" ]] && echo "::add-mask::$1"; return 0; }
 mask "$COMPARTMENT_ID"
 
-# Gửi tin nhắn Telegram (nếu đã cài secret TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID)
-tg() {
-  [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]] || return 0
-  curl -sS -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-    --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=$1" \
-    || echo "(Không gửi được tin Telegram)"
+SPEC="${OCPUS} CPU · ${MEMORY_GB} GB RAM · ${BOOT_GB} GB"
+
+next_run() {
+  if [[ "$CRON_MINUTE" =~ ^[0-9]+$ ]]; then
+    local now next
+    now=$(date +%s); next=$(( now / 3600 * 3600 + CRON_MINUTE * 60 ))
+    (( next <= now + 60 )) && next=$(( next + 3600 ))
+    echo "khoảng $(TZ=Asia/Ho_Chi_Minh date -d "@$next" '+%H:%M')"
+  else
+    echo "ở lần chạy kế tiếp"
+  fi
 }
 
 # status: created | waiting | error
 finish() { echo "status=$1" >> "$OUT_FILE"; exit "${2:-0}"; }
-fail() { echo "❌ $1"; tg "❌ Oracle A1: $1
-Workflow đã tạm dừng. Sửa xong, vào tab Actions → \"Tạo máy Oracle A1\" → Enable workflow."; finish error 1; }
+
+# fail "<lỗi>" "<cách sửa>"
+fail() {
+  echo "❌ $1"
+  tg_send "❌ <b>LỖI – ĐÃ TẠM DỪNG</b>
+${LINE}
+📝 <b>Lỗi:</b> $(esc "$1")
+🛠 <b>Cách sửa:</b> $(esc "${2:-Xem log để biết chi tiết.}")
+${LINE}
+▶️ Sửa xong: <i>Actions → Tạo máy Oracle A1 → Enable workflow</i>"
+  finish error 1
+}
+
+waiting() {
+  echo "   $1"
+  tg_send "⏳ <b>CHƯA CÓ MÁY</b>
+${LINE}
+📍 <b>Oracle:</b> $(esc "$1")
+⚙️ <b>Cấu hình:</b> ${SPEC}
+🕒 <b>Lúc thử:</b> $(now_vn)
+⏭ <b>Thử lại:</b> $(next_run)"
+  finish waiting
+}
 
 HOME_REGION=$(oci iam region-subscription list --tenancy-id "$COMPARTMENT_ID" \
   --query 'data[?"is-home-region"] | [0]."region-name"' --raw-output) \
-  || fail "Không gọi được Oracle API - kiểm tra lại các secret OCI_*"
-[[ -n "$HOME_REGION" ]] || fail "Không xác định được home region"
+  || fail "Không gọi được Oracle API." "Kiểm tra lại các secret OCI_USER_OCID, OCI_FINGERPRINT, OCI_TENANCY_OCID, OCI_REGION, OCI_PRIVATE_KEY."
+[[ -n "$HOME_REGION" ]] || fail "Không xác định được home region." "Kiểm tra secret OCI_TENANCY_OCID."
 export OCI_CLI_REGION="$HOME_REGION"
 echo "Home region : $HOME_REGION"
 
-[[ -s "$SSH_KEY_FILE" ]] || fail "Thiếu secret SSH_PUBLIC_KEY"
+[[ -s "$SSH_KEY_FILE" ]] || fail "Thiếu secret SSH_PUBLIC_KEY." "Thêm secret SSH_PUBLIC_KEY (dòng ssh-ed25519 AAAA...)."
 # Làm sạch key: bỏ ký tự xuống dòng Windows, dấu ngoặc, khoảng trắng thừa; lấy dòng ssh-... đầu tiên
 CLEAN_KEY=$(tr -d '\r"'"'"'' < "$SSH_KEY_FILE" | sed 's/^[[:space:]]*//' \
   | grep -m1 -E '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)) AAAA[0-9A-Za-z+/=]+' || true)
 if [[ -z "$CLEAN_KEY" ]]; then
-  grep -q "PRIVATE KEY" "$SSH_KEY_FILE" \
-    && fail "Secret SSH_PUBLIC_KEY đang chứa CHÌA KHOÁ RIÊNG. Hãy dán dòng trong file ocracle_vps.pub (bắt đầu bằng ssh-ed25519 AAAA...)" \
-    || fail "Secret SSH_PUBLIC_KEY sai định dạng. Phải là 1 dòng bắt đầu bằng ssh-ed25519 AAAA... (lấy bằng lệnh: Get-Content \"\$HOME\\.ssh\\ocracle_vps.pub\")"
+  if grep -q "PRIVATE KEY" "$SSH_KEY_FILE"; then
+    fail "Secret SSH_PUBLIC_KEY đang chứa CHÌA KHOÁ RIÊNG." \
+         "Dán dòng trong file ocracle_vps.pub (bắt đầu bằng ssh-ed25519 AAAA...)."
+  fi
+  fail "Secret SSH_PUBLIC_KEY sai định dạng." \
+       "Phải là 1 dòng bắt đầu bằng ssh-ed25519 AAAA... Lấy bằng lệnh PowerShell: Get-Content \"\$HOME\\.ssh\\ocracle_vps.pub\""
 fi
 printf '%s\n' "$CLEAN_KEY" > "$SSH_KEY_FILE"
 echo "SSH key     : ${CLEAN_KEY%% *} (hợp lệ)"
@@ -54,14 +87,17 @@ EXISTING=$(oci compute instance list --compartment-id "$COMPARTMENT_ID" --displa
   --query 'data[?"lifecycle-state"!=`TERMINATED`] | [0].id' --raw-output 2>/dev/null)
 if [[ "$EXISTING" == ocid1.instance* ]]; then
   echo "✅ Máy $DISPLAY_NAME đã tồn tại, không tạo thêm"
-  tg "ℹ️ Oracle A1: máy $DISPLAY_NAME đã có sẵn, workflow tự tắt."
+  tg_send "ℹ️ <b>MÁY ĐÃ CÓ SẴN</b>
+${LINE}
+🖥 Máy <b>$(esc "$DISPLAY_NAME")</b> đã tồn tại, không tạo thêm.
+⏹ Workflow đã tự tắt."
   finish created
 fi
 
 SUBNET_ID=$(oci network subnet list --compartment-id "$COMPARTMENT_ID" \
   --query 'data[?"prohibit-public-ip-on-vnic"==`false`] | [0].id' --raw-output)
 mask "$SUBNET_ID"
-[[ "$SUBNET_ID" == ocid1.subnet* ]] || fail "Chưa có mạng public - làm lại Bước 2 trong hướng dẫn"
+[[ "$SUBNET_ID" == ocid1.subnet* ]] || fail "Chưa có mạng public (VCN)." "Làm lại Bước 2 trong hướng dẫn: Create VCN with Internet Connectivity."
 
 AD=$(oci iam availability-domain list --compartment-id "$COMPARTMENT_ID" \
   --query 'data[0].name' --raw-output)
@@ -69,8 +105,8 @@ IMAGE_ID=$(oci compute image list --compartment-id "$COMPARTMENT_ID" \
   --operating-system "Canonical Ubuntu" --operating-system-version "24.04" \
   --shape "VM.Standard.A1.Flex" --sort-by TIMECREATED --sort-order DESC \
   --query 'data[0].id' --raw-output)
-[[ -n "$AD" && -n "$IMAGE_ID" ]] || fail "Không lấy được thông tin hệ điều hành"
-echo "Cấu hình    : $OCPUS CPU / $MEMORY_GB GB RAM / $BOOT_GB GB ổ cứng"
+[[ -n "$AD" && -n "$IMAGE_ID" ]] || fail "Không lấy được thông tin hệ điều hành." "Kiểm tra home region có hỗ trợ máy A1."
+echo "Cấu hình    : $SPEC"
 
 for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   echo "[$(date '+%F %T')] Lần thử #$attempt/$MAX_ATTEMPTS ..."
@@ -95,33 +131,42 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
       --max-wait-seconds 600 >/dev/null 2>&1
     PUBLIC_IP=$(oci compute instance list-vnics --instance-id "$INSTANCE_ID" \
                  --query 'data[0]."public-ip"' --raw-output 2>/dev/null)
+    [[ "$PUBLIC_IP" == "null" ]] && PUBLIC_IP=""
     mask "$PUBLIC_IP"
     echo "   IP đã được gửi qua Telegram (ẩn trong log). Cũng xem được ở Compute → Instances."
-    tg "✅ Oracle A1: đã tạo máy $DISPLAY_NAME ($OCPUS CPU / $MEMORY_GB GB RAM) sau lần thử #$attempt.
-🌐 IP: ${PUBLIC_IP:-chưa có, xem trong Oracle Cloud}
-Kết nối: ssh -i \"\$HOME\\.ssh\\ocracle_vps\" ubuntu@${PUBLIC_IP:-IP}
-Workflow đã tự tắt."
+    tg_send "✅ <b>ĐÃ TẠO MÁY THÀNH CÔNG!</b>
+${LINE}
+🖥 <b>Máy:</b> $(esc "$DISPLAY_NAME")
+⚙️ <b>Cấu hình:</b> ${SPEC}
+🌐 <b>IP:</b> <code>${PUBLIC_IP:-chưa có, xem trong Oracle Cloud}</code>
+🕒 <b>Lúc:</b> $(now_vn)
+
+🔑 <b>Kết nối</b> (chạm để copy):
+<code>ssh -i \"\$HOME\\.ssh\\ocracle_vps\" ubuntu@${PUBLIC_IP:-IP}</code>
+${LINE}
+⏹ Workflow đã tự tắt."
     finish created
   elif echo "$out" | grep -qi "capacity"; then
     echo "   Oracle đang hết chỗ"
-    [[ "$attempt" -eq "$MAX_ATTEMPTS" ]] && tg "⏳ Oracle A1: $(TZ=Asia/Ho_Chi_Minh date '+%H:%M %d/%m') vẫn hết chỗ ($OCPUS CPU / $MEMORY_GB GB). Sẽ tự thử lại sau khoảng 1 giờ."
+    [[ "$attempt" -eq "$MAX_ATTEMPTS" ]] && waiting "Hết chỗ (Out of capacity)"
   elif echo "$out" | grep -qi "TooManyRequests"; then
-    echo "   Thử quá nhiều lần, để lần chạy sau"
-    tg "⏳ Oracle A1: Oracle báo gọi quá nhiều lần, sẽ thử lại ở lần chạy sau."
-    finish waiting
+    waiting "Gọi quá nhiều lần (Too Many Requests)"
   elif echo "$out" | grep -qE '"status": 5[0-9][0-9]|timed out|RequestException|ConnectionError'; then
-    echo "   Lỗi tạm thời từ Oracle/mạng, để lần chạy sau"
-    tg "⏳ Oracle A1: lỗi tạm thời từ Oracle/mạng, sẽ thử lại ở lần chạy sau."
-    finish waiting
+    waiting "Lỗi tạm thời từ Oracle/mạng"
   else
-    detail=$(echo "$out" | grep -E '"(code|message)"' | sed 's/^ *//' | head -n 2)
-    echo "$detail"
-    fail "Gặp lỗi khác khi tạo máy:
-${detail:-$(echo "$out" | tail -n 3)}"
+    code=$(echo "$out" | grep -oE '"code": "[^"]*"' | head -1 | cut -d'"' -f4)
+    msg=$(echo "$out" | grep -oE '"message": "[^"]*"' | head -1 | cut -d'"' -f4)
+    echo "$out" | grep -E '"(code|message)"'
+    case "$code" in
+      LimitExceeded|QuotaExceeded) hint="Tài khoản đã dùng hết hạn mức miễn phí (4 CPU / 24 GB). Kiểm tra Compute → Instances, hoặc giảm OCPUS/MEMORY_GB." ;;
+      NotAuthorizedOrNotFound)     hint="Sai region hoặc thiếu quyền. OCI_REGION phải là home region." ;;
+      InvalidParameter)            hint="Thông số không hợp lệ, xem nội dung lỗi ở trên." ;;
+      *)                           hint="Xem log để biết chi tiết." ;;
+    esac
+    fail "${code:-Lỗi không rõ}: ${msg:-$(echo "$out" | tail -n 1)}" "$hint"
   fi
 
   [[ "$attempt" -lt "$MAX_ATTEMPTS" ]] && sleep "$INTERVAL"
 done
 
-echo "Chưa có chỗ, lần chạy kế tiếp sẽ thử tiếp."
-finish waiting
+waiting "Hết chỗ (Out of capacity)"

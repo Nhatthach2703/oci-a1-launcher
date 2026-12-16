@@ -9,7 +9,10 @@ Sau **mỗi lần chạy**, Telegram nhắn cho bạn:
 - ✅ **Tạo máy thành công**: kèm địa chỉ IP và lệnh SSH. Workflow tự tắt.
 - ❌ **Gặp lỗi thật** (sai chìa khoá, hết hạn mức...): kèm nội dung lỗi. Workflow tự tạm dừng để không nhắn liên tục.
 
-- ⏳ **Vẫn hết chỗ**: kèm giờ thử, tự thử lại ở lần chạy sau.
+- ⏳ **Chưa có máy**: kèm lý do (hết chỗ / gọi quá nhiều lần), giờ thử và giờ thử lại.
+- ⚠️ **Lỗi GitHub Actions** (cài đặt hỏng, bị huỷ, quá giờ...): kèm tên bước bị lỗi. Workflow vẫn bật.
+
+Mỗi tin đều có link **Xem log** để mở thẳng lần chạy đó trên GitHub.
 
 > Bạn vẫn phải làm xong **Bước 1, 2** trong hướng dẫn gốc (tạo SSH key, tạo mạng VCN). Bước 3 (Cloud Shell) thì bỏ qua.
 

@@ -21,18 +21,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - name: Tải code
+        id: checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Cài Python
+        id: python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
 
       - name: Cài OCI CLI
+        id: install
         run: pip install --quiet -r requirements.txt
 
       - name: Ghi cấu hình OCI
+        id: config
         env:
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
@@ -70,27 +76,50 @@ jobs:
           BOOT_GB: "200"
           MAX_ATTEMPTS: "1"
           INTERVAL: "60"
+          CRON_MINUTE: "17"   # trùng với phút trong cron ở trên (để báo giờ thử tiếp)
         run: bash scripts/launch-a1.sh
 
       # Có máy rồi, hoặc gặp lỗi thật → tắt workflow để không chạy/nhắn tin thêm
       - name: Tự tắt workflow
+        id: disable
         if: always() && (steps.launch.outputs.status == 'created' || steps.launch.outputs.status == 'error')
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable launch-a1.yml --repo "$GITHUB_REPOSITORY"
 
-      # Lỗi ở các bước trước (cài đặt...) mà script chưa kịp báo
-      - name: Báo lỗi qua Telegram
-        if: failure() && steps.launch.outputs.status == ''
+      # Lỗi của chính GitHub Actions (cài đặt hỏng, script dừng bất thường, bị huỷ, quá giờ...)
+      # mà script chưa báo qua Telegram
+      - name: Báo lỗi CI qua Telegram
+        if: >-
+          (failure() || cancelled()) &&
+          (steps.launch.outputs.status != 'error' || steps.disable.outcome == 'failure')
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          OUTCOMES: >-
+            Tải code=${{ steps.checkout.outcome }};Cài Python=${{ steps.python.outcome }};Cài OCI CLI=${{ steps.install.outcome }};Ghi cấu hình OCI=${{ steps.config.outcome }};Thử tạo máy=${{ steps.launch.outcome }};Tự tắt workflow=${{ steps.disable.outcome }}
         run: |
-          [ -n "$TELEGRAM_BOT_TOKEN" ] || exit 0
-          curl -sS -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=⚠️ Oracle A1: lần chạy bị lỗi trước khi kịp thử tạo máy. Xem: ${RUN_URL}"
+          if [ -f scripts/tg.sh ]; then
+            source scripts/tg.sh
+          else  # chưa tải được code: dùng bản gửi tối giản
+            esc() { printf '%s' "$1"; }; now_vn() { TZ=Asia/Ho_Chi_Minh date '+%H:%M %d/%m/%Y'; }; LINE="━━━━━━━━━━━━━━━━"
+            tg_send() {
+              [ -n "$TELEGRAM_BOT_TOKEN" ] || return 0
+              curl -sS -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "parse_mode=HTML" \
+                --data-urlencode "text=$1"$'\n'"🔗 ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" || true
+            }
+          fi
+          failed=$(tr ';' '\n' <<<"$OUTCOMES" | awk -F= '$2=="failure"||$2=="cancelled"{print "• "$1" ("$2")"}')
+          if [ "$JOB_STATUS" = "cancelled" ]; then title="LẦN CHẠY BỊ HUỶ / QUÁ GIỜ"; else title="LỖI GITHUB ACTIONS"; fi
+          tg_send "⚠️ <b>${title}</b>
+          ${LINE}
+          🧩 <b>Bước lỗi:</b>
+          $(esc "${failed:-• Không xác định}")
+          🕒 <b>Lúc:</b> $(now_vn)
+          ${LINE}
+          ℹ️ Workflow vẫn bật, lần chạy sau sẽ tự thử lại. Nếu lặp lại nhiều lần, mở log để xem."
 
       - name: Xoá chìa khoá
         if: always()
