@@ -10,7 +10,8 @@ MEMORY_GB="${MEMORY_GB:-12}"
 BOOT_GB="${BOOT_GB:-200}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-4}"
 INTERVAL="${INTERVAL:-60}"
-CRON_MINUTE="${CRON_MINUTE:-}"   # phút trong lịch chạy mỗi giờ (để báo giờ thử tiếp)
+RUN_EVERY_MIN="${RUN_EVERY_MIN:-60}"            # workflow chạy mỗi bao nhiêu phút (khớp với cron)
+WAITING_NOTIFY_EVERY_MIN="${WAITING_NOTIFY_EVERY_MIN:-60}"  # tin "chưa có máy" gửi mỗi bao nhiêu phút (0 = mỗi lần chạy)
 SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/oci_vps.pub}"
 COMPARTMENT_ID="${OCI_TENANCY:?Thiếu secret OCI_TENANCY_OCID}"
 OUT_FILE="${GITHUB_OUTPUT:-/dev/null}"
@@ -25,14 +26,15 @@ mask "$COMPARTMENT_ID"
 SPEC="${OCPUS} CPU · ${MEMORY_GB} GB RAM · ${BOOT_GB} GB"
 
 next_run() {
-  if [[ "$CRON_MINUTE" =~ ^[0-9]+$ ]]; then
-    local now next
-    now=$(date +%s); next=$(( now / 3600 * 3600 + CRON_MINUTE * 60 ))
-    (( next <= now + 60 )) && next=$(( next + 3600 ))
-    echo "khoảng $(TZ=Asia/Ho_Chi_Minh date -d "@$next" '+%H:%M')"
-  else
-    echo "ở lần chạy kế tiếp"
-  fi
+  if (( RUN_EVERY_MIN >= 60 )); then echo "khoảng $(( RUN_EVERY_MIN / 60 )) giờ nữa"
+  else echo "khoảng ${RUN_EVERY_MIN} phút nữa (liên tục)"; fi
+}
+
+# Có nên gửi tin "chưa có máy" lần này không (tránh spam khi chạy dày)
+should_notify_waiting() {
+  (( WAITING_NOTIFY_EVERY_MIN <= RUN_EVERY_MIN )) && return 0
+  local m=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
+  (( m % WAITING_NOTIFY_EVERY_MIN < RUN_EVERY_MIN ))
 }
 
 # status: created | waiting | error
@@ -52,12 +54,16 @@ ${LINE}
 
 waiting() {
   echo "   $1"
+  if ! should_notify_waiting; then
+    echo "   (Không nhắn Telegram lần này, chỉ nhắn khoảng mỗi ${WAITING_NOTIFY_EVERY_MIN} phút)"
+    finish waiting
+  fi
   tg_send "⏳ <b>CHƯA CÓ MÁY</b>
 ${LINE}
 📍 <b>Oracle:</b> $(esc "$1")
 ⚙️ <b>Cấu hình:</b> ${SPEC}
 🕒 <b>Lúc thử:</b> $(now_vn)
-⏭ <b>Thử lại:</b> $(next_run)"
+⏭ <b>Thử lại:</b> $(next_run)$( (( WAITING_NOTIFY_EVERY_MIN > RUN_EVERY_MIN )) && printf '\n🔕 <i>Tin này gửi khoảng mỗi %s phút; có máy sẽ báo ngay.</i>' "$WAITING_NOTIFY_EVERY_MIN")"
   finish waiting
 }
 

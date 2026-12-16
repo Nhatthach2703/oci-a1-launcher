@@ -2,9 +2,9 @@ name: Tạo máy Oracle A1
 
 on:
   schedule:
-    # Repo Private (2.000 phút/tháng): mỗi giờ 1 lần, phút 17 -> khoảng 1.440 phút/tháng.
-    # Nếu chuyển repo sang Public: đổi thành "*/5 * * * *" và MAX_ATTEMPTS: "4".
-    - cron: "17 * * * *"
+    # Repo Public: không giới hạn phút. Mỗi 5 phút, mỗi lần thử 4 lượt cách 1 phút ≈ thử liên tục.
+    # Nếu repo Private (2.000 phút/tháng): đổi thành "17 * * * *", MAX_ATTEMPTS "1", RUN_EVERY_MIN "60".
+    - cron: "*/5 * * * *"
   workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
 
 # Không cho 2 lần chạy chồng lên nhau
@@ -74,9 +74,10 @@ jobs:
           OCPUS: "2"
           MEMORY_GB: "12"
           BOOT_GB: "200"
-          MAX_ATTEMPTS: "1"
+          MAX_ATTEMPTS: "4"
           INTERVAL: "60"
-          CRON_MINUTE: "17"   # trùng với phút trong cron ở trên (để báo giờ thử tiếp)
+          RUN_EVERY_MIN: "5"               # khớp với cron ở trên
+          WAITING_NOTIFY_EVERY_MIN: "0"    # tin "chưa có máy": "0" = mỗi lần chạy đều nhắn; "60" = khoảng mỗi giờ 1 tin
         run: bash scripts/launch-a1.sh
 
       # Có máy rồi, hoặc gặp lỗi thật → tắt workflow để không chạy/nhắn tin thêm

@@ -2,14 +2,14 @@
 
 Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, không cần mở máy tính hay Cloud Shell.
 
-- **Repo Private (đang dùng):** mỗi giờ thử 1 lần, khoảng 1.440 / 2.000 phút miễn phí mỗi tháng.
-- **Repo Public:** chạy không giới hạn phút. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"*/5 * * * *"` và `MAX_ATTEMPTS` thành `"4"` để có máy nhanh hơn nhiều.
+- **Repo Public (đang dùng):** cứ khoảng 5 phút chạy 1 lần, mỗi lần thử 4 lượt cách nhau 1 phút, gần như thử liên tục. Repo Public không giới hạn số phút chạy.
+- **Repo Private:** chỉ có 2.000 phút/tháng. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"17 * * * *"`, `MAX_ATTEMPTS` thành `"1"`, `RUN_EVERY_MIN` thành `"60"`.
 
 Sau **mỗi lần chạy**, Telegram nhắn cho bạn:
 - ✅ **Tạo máy thành công**: kèm địa chỉ IP và lệnh SSH. Workflow tự tắt.
 - ❌ **Gặp lỗi thật** (sai chìa khoá, hết hạn mức...): kèm nội dung lỗi. Workflow tự tạm dừng để không nhắn liên tục.
 
-- ⏳ **Chưa có máy**: kèm lý do (hết chỗ / gọi quá nhiều lần), giờ thử và giờ thử lại.
+- ⏳ **Chưa có máy**: kèm lý do (hết chỗ / gọi quá nhiều lần) và giờ thử. Mỗi lần chạy (khoảng 5 phút) gửi 1 tin. Thấy nhiều quá thì đổi `WAITING_NOTIFY_EVERY_MIN` thành `"60"` để chỉ nhắn khoảng mỗi giờ.
 - ⚠️ **Lỗi GitHub Actions** (cài đặt hỏng, bị huỷ, quá giờ...): kèm tên bước bị lỗi. Workflow vẫn bật.
 
 Mỗi tin đều có link **Xem log** để mở thẳng lần chạy đó trên GitHub.
