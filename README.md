@@ -1,6 +1,9 @@
 # Tự động tạo máy Oracle Cloud A1 (Always Free) bằng GitHub Actions
 
-Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy **khoảng mỗi 5 phút**, mỗi lần thử 4 lượt cách nhau 1 phút. Không cần mở máy tính hay Cloud Shell.
+Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, không cần mở máy tính hay Cloud Shell.
+
+- **Repo Private (đang dùng):** mỗi giờ thử 1 lần, khoảng 1.440 / 2.000 phút miễn phí mỗi tháng.
+- **Repo Public:** chạy không giới hạn phút. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"*/5 * * * *"` và `MAX_ATTEMPTS` thành `"4"` để có máy nhanh hơn nhiều.
 
 Telegram sẽ nhắn cho bạn khi:
 - ✅ **Tạo máy thành công**: kèm địa chỉ IP và lệnh SSH. Workflow tự tắt.
@@ -62,7 +65,7 @@ Trong repo: **Settings** → **Secrets and variables** → **Actions** → **New
 
 1. Vào tab **Actions** của repo. Nếu GitHub hỏi thì bấm **I understand my workflows, go ahead and enable them**.
 2. Chọn **Tạo máy Oracle A1** → **Run workflow** để chạy thử ngay lần đầu.
-3. Bấm vào lần chạy để xem log. Thấy `Oracle đang hết chỗ` nghĩa là mọi thứ đã đúng. Từ giờ GitHub tự chạy khoảng mỗi 5 phút (đôi khi trễ hơn, đó là bình thường).
+3. Bấm vào lần chạy để xem log. Thấy `Oracle đang hết chỗ` nghĩa là mọi thứ đã đúng. Từ giờ GitHub tự chạy theo lịch (đôi khi trễ hơn, đó là bình thường). Muốn thử thêm thì cứ bấm **Run workflow** bằng tay lúc nào cũng được.
 
 Khi có máy, Telegram nhắn IP cho bạn. Sau đó làm tiếp **Bước 5** của hướng dẫn gốc.
 

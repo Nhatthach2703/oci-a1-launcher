@@ -2,7 +2,9 @@ name: Tạo máy Oracle A1
 
 on:
   schedule:
-    - cron: "*/5 * * * *"   # khoảng mỗi 5 phút (GitHub có thể chạy trễ hơn)
+    # Repo Private (2.000 phút/tháng): mỗi giờ 1 lần, phút 17 -> khoảng 1.440 phút/tháng.
+    # Nếu chuyển repo sang Public: đổi thành "*/5 * * * *" và MAX_ATTEMPTS: "4".
+    - cron: "17 * * * *"
   workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
 
 # Không cho 2 lần chạy chồng lên nhau
@@ -24,9 +26,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Cài OCI CLI
-        run: pip install --quiet oci-cli
+        run: pip install --quiet -r requirements.txt
 
       - name: Ghi cấu hình OCI
         env:
@@ -64,7 +68,7 @@ jobs:
           OCPUS: "2"
           MEMORY_GB: "12"
           BOOT_GB: "200"
-          MAX_ATTEMPTS: "4"
+          MAX_ATTEMPTS: "1"
           INTERVAL: "60"
         run: bash scripts/launch-a1.sh
 
