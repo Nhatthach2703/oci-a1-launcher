@@ -1,0 +1,93 @@
+name: Tạo máy Oracle A1
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # khoảng mỗi 5 phút (GitHub có thể chạy trễ hơn)
+  workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
+
+# Không cho 2 lần chạy chồng lên nhau
+concurrency:
+  group: launch-a1
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # để tự tắt workflow khi đã có máy
+
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cài OCI CLI
+        run: pip install --quiet oci-cli
+
+      - name: Ghi cấu hình OCI
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          mkdir -p ~/.oci ~/.ssh
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+          printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/oci_vps.pub
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=${OCI_USER_OCID}
+          fingerprint=${OCI_FINGERPRINT}
+          tenancy=${OCI_TENANCY_OCID}
+          region=${OCI_REGION}
+          key_file=~/.oci/oci_api_key.pem
+          EOF
+          chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
+          oci setup repair-file-permissions --file ~/.oci/config >/dev/null 2>&1 || true
+          oci setup repair-file-permissions --file ~/.oci/oci_api_key.pem >/dev/null 2>&1 || true
+
+      - name: Thử tạo máy
+        id: launch
+        env:
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # ===== CẤU HÌNH (sửa ở đây nếu muốn) =====
+          DISPLAY_NAME: vm-a1
+          OCPUS: "2"
+          MEMORY_GB: "12"
+          BOOT_GB: "200"
+          MAX_ATTEMPTS: "4"
+          INTERVAL: "60"
+        run: bash scripts/launch-a1.sh
+
+      # Có máy rồi, hoặc gặp lỗi thật → tắt workflow để không chạy/nhắn tin thêm
+      - name: Tự tắt workflow
+        if: always() && (steps.launch.outputs.status == 'created' || steps.launch.outputs.status == 'error')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable launch-a1.yml --repo "$GITHUB_REPOSITORY"
+
+      # Lỗi ở các bước trước (cài đặt...) mà script chưa kịp báo
+      - name: Báo lỗi qua Telegram
+        if: failure() && steps.launch.outputs.status == ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$TELEGRAM_BOT_TOKEN" ] || exit 0
+          curl -sS -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=⚠️ Oracle A1: lần chạy bị lỗi trước khi kịp thử tạo máy. Xem: ${RUN_URL}"
+
+      - name: Xoá chìa khoá
+        if: always()
+        run: rm -rf ~/.oci
