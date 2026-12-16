@@ -2,14 +2,14 @@
 
 Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, không cần mở máy tính hay Cloud Shell.
 
-- **Repo Public (đang dùng):** cứ khoảng 5 phút chạy 1 lần, mỗi lần thử 3 lượt cách nhau 90 giây. Nếu Oracle báo "Too Many Requests" thì tự nghỉ 10 phút. Repo Public không giới hạn số phút chạy.
-- **Repo Private:** chỉ có 2.000 phút/tháng. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"17 * * * *"`, `MAX_ATTEMPTS` thành `"1"`, `RUN_EVERY_MIN` thành `"60"`.
+- **Repo Public (đang dùng):** mỗi lần chạy **tự lặp liên tục khoảng 55 phút**, cứ 90 giây thử 1 lượt (giống script gốc). Hết 55 phút, lịch `*/10` sẽ khởi động lần chạy mới. Nếu Oracle báo "Too Many Requests" thì tự nghỉ 10 phút. Repo Public không giới hạn số phút chạy.
+- **Repo Private:** chỉ có 2.000 phút/tháng, không đủ để chạy liên tục. Nên để Public.
 
 Sau **mỗi lần chạy**, Telegram nhắn cho bạn:
 - ✅ **Tạo máy thành công**: kèm địa chỉ IP và lệnh SSH. Workflow tự tắt.
 - ❌ **Gặp lỗi thật** (sai chìa khoá, hết hạn mức...): kèm nội dung lỗi. Workflow tự tạm dừng để không nhắn liên tục.
 
-- ⏳ **Chưa có máy**: kèm lý do (hết chỗ / gọi quá nhiều lần) và giờ thử. Mỗi lần chạy (khoảng 5 phút) gửi 1 tin. Thấy nhiều quá thì đổi `WAITING_NOTIFY_EVERY_MIN` thành `"60"` để chỉ nhắn khoảng mỗi giờ.
+- ⏳ **Chưa có máy**: cứ 3 lượt thử (khoảng 4,5 phút) gửi 1 tin, kèm lý do và số lượt đã thử. Muốn ít tin hơn thì tăng `NOTIFY_EVERY` (ví dụ `"40"` ≈ mỗi giờ 1 tin).
 - ⚠️ **Lỗi GitHub Actions** (cài đặt hỏng, bị huỷ, quá giờ...): kèm tên bước bị lỗi. Workflow vẫn bật.
 
 Mỗi tin đều có link **Xem log** để mở thẳng lần chạy đó trên GitHub.

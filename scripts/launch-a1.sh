@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Thử tạo máy chủ ARM miễn phí (Always Free) trên Oracle Cloud.
-# Chạy trên GitHub Actions: mỗi lần chạy thử tối đa MAX_ATTEMPTS lần, cách nhau INTERVAL giây.
-# Báo Telegram sau mỗi lần chạy: thành công, vẫn hết chỗ, hoặc gặp lỗi.
+# Chạy trên GitHub Actions: mỗi lần chạy lặp liên tục trong RUN_MINUTES phút, mỗi lượt cách INTERVAL giây.
+# Báo Telegram: cứ NOTIFY_EVERY lượt hết chỗ gửi 1 tin; thành công / lỗi / Too Many Requests gửi ngay.
 set -u
 
 DISPLAY_NAME="${DISPLAY_NAME:-vm-a1}"
 OCPUS="${OCPUS:-2}"
 MEMORY_GB="${MEMORY_GB:-12}"
 BOOT_GB="${BOOT_GB:-200}"
-MAX_ATTEMPTS="${MAX_ATTEMPTS:-4}"
-INTERVAL="${INTERVAL:-90}"
-BACKOFF_429="${BACKOFF_429:-600}"   # bị Oracle báo Too Many Requests thì nghỉ bao nhiêu giây
-RUN_EVERY_MIN="${RUN_EVERY_MIN:-60}"            # workflow chạy mỗi bao nhiêu phút (khớp với cron)
-WAITING_NOTIFY_EVERY_MIN="${WAITING_NOTIFY_EVERY_MIN:-60}"  # tin "chưa có máy" gửi mỗi bao nhiêu phút (0 = mỗi lần chạy)
+RUN_MINUTES="${RUN_MINUTES:-55}"     # mỗi lần chạy lặp liên tục bao nhiêu phút
+INTERVAL="${INTERVAL:-90}"           # giây giữa 2 lượt thử
+NOTIFY_EVERY="${NOTIFY_EVERY:-3}"    # cứ bao nhiêu lượt "hết chỗ" thì gửi 1 tin Telegram
+BACKOFF_429="${BACKOFF_429:-600}"    # bị Oracle báo Too Many Requests thì nghỉ bao nhiêu giây
 SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/oci_vps.pub}"
 COMPARTMENT_ID="${OCI_TENANCY:?Thiếu secret OCI_TENANCY_OCID}"
 OUT_FILE="${GITHUB_OUTPUT:-/dev/null}"
@@ -26,18 +25,15 @@ mask "$COMPARTMENT_ID"
 
 SPEC="${OCPUS} CPU · ${MEMORY_GB} GB RAM · ${BOOT_GB} GB"
 
-next_run() {
-  local pause="${1:-0}"
-  if (( pause > 0 )); then echo "khoảng $(( pause / 60 + RUN_EVERY_MIN )) phút nữa (tạm nghỉ để Oracle bớt chặn)"; return; fi
-  if (( RUN_EVERY_MIN >= 60 )); then echo "khoảng $(( RUN_EVERY_MIN / 60 )) giờ nữa"
-  else echo "khoảng ${RUN_EVERY_MIN} phút nữa (liên tục)"; fi
-}
-
-# Có nên gửi tin "chưa có máy" lần này không (tránh spam khi chạy dày)
-should_notify_waiting() {
-  (( WAITING_NOTIFY_EVERY_MIN <= RUN_EVERY_MIN )) && return 0
-  local m=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
-  (( m % WAITING_NOTIFY_EVERY_MIN < RUN_EVERY_MIN ))
+# waiting_msg "<lý do>" "<thử lại>"
+waiting_msg() {
+  tg_send "⏳ <b>CHƯA CÓ MÁY</b>
+${LINE}
+📍 <b>Oracle:</b> $(esc "$1")
+⚙️ <b>Cấu hình:</b> ${SPEC}
+🔁 <b>Đã thử:</b> ${attempt} lượt (lần chạy này)
+🕒 <b>Lúc:</b> $(now_vn)
+⏭ <b>Thử lại:</b> $2"
 }
 
 # status: created | waiting | error
@@ -53,27 +49,6 @@ ${LINE}
 ${LINE}
 ▶️ Sửa xong: <i>Actions → Tạo máy Oracle A1 → Enable workflow</i>"
   finish error 1
-}
-
-# waiting "<lý do>" [số giây tạm nghỉ trước khi kết thúc]
-waiting() {
-  local pause="${2:-0}"
-  echo "   $1"
-  if ! should_notify_waiting; then
-    echo "   (Không nhắn Telegram lần này, chỉ nhắn khoảng mỗi ${WAITING_NOTIFY_EVERY_MIN} phút)"
-  else
-  tg_send "⏳ <b>CHƯA CÓ MÁY</b>
-${LINE}
-📍 <b>Oracle:</b> $(esc "$1")
-⚙️ <b>Cấu hình:</b> ${SPEC}
-🕒 <b>Lúc thử:</b> $(now_vn)
-⏭ <b>Thử lại:</b> $(next_run "$pause")$( (( WAITING_NOTIFY_EVERY_MIN > RUN_EVERY_MIN )) && printf '\n🔕 <i>Tin này gửi khoảng mỗi %s phút; có máy sẽ báo ngay.</i>' "$WAITING_NOTIFY_EVERY_MIN")"
-  fi
-  if (( pause > 0 )); then
-    echo "   Tạm nghỉ $(( pause / 60 )) phút để Oracle bớt chặn..."
-    sleep "$pause"
-  fi
-  finish waiting
 }
 
 HOME_REGION=$(oci iam region-subscription list --tenancy-id "$COMPARTMENT_ID" \
@@ -123,8 +98,12 @@ IMAGE_ID=$(oci compute image list --compartment-id "$COMPARTMENT_ID" \
 [[ -n "$AD" && -n "$IMAGE_ID" ]] || fail "Không lấy được thông tin hệ điều hành." "Kiểm tra home region có hỗ trợ máy A1."
 echo "Cấu hình    : $SPEC"
 
-for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-  echo "[$(date '+%F %T')] Lần thử #$attempt/$MAX_ATTEMPTS ..."
+START=$(date +%s)
+attempt=0
+since_notify=0
+while (( $(date +%s) - START < RUN_MINUTES * 60 )); do
+  attempt=$((attempt + 1))
+  echo "[$(date '+%F %T')] Lần thử #$attempt ..."
 
   # --no-retry: không để OCI CLI tự gọi lại liên tục (dễ bị Too Many Requests)
   out=$(oci compute instance launch --no-retry \
@@ -164,11 +143,20 @@ ${LINE}
     finish created
   elif echo "$out" | grep -qi "capacity"; then
     echo "   Oracle đang hết chỗ"
-    [[ "$attempt" -eq "$MAX_ATTEMPTS" ]] && waiting "Hết chỗ (Out of capacity)"
+    since_notify=$((since_notify + 1))
+    if (( since_notify >= NOTIFY_EVERY )); then
+      waiting_msg "Hết chỗ (Out of capacity)" "liên tục, mỗi ${INTERVAL} giây 1 lượt"
+      since_notify=0
+    fi
   elif echo "$out" | grep -qi "TooManyRequests"; then
-    waiting "Gọi quá nhiều lần (Too Many Requests)" "$BACKOFF_429"
+    echo "   Gọi quá nhiều lần, nghỉ $(( BACKOFF_429 / 60 )) phút"
+    waiting_msg "Gọi quá nhiều lần (Too Many Requests)" "sau $(( BACKOFF_429 / 60 )) phút nữa (tạm nghỉ để Oracle bớt chặn)"
+    since_notify=0
+    sleep "$BACKOFF_429"
+    continue
   elif echo "$out" | grep -qE '"status": 5[0-9][0-9]|timed out|RequestException|ConnectionError'; then
-    waiting "Lỗi tạm thời từ Oracle/mạng"
+    echo "   Lỗi tạm thời từ Oracle/mạng"
+    since_notify=$((since_notify + 1))
   else
     code=$(echo "$out" | grep -oE '"code": "[^"]*"' | head -1 | cut -d'"' -f4)
     msg=$(echo "$out" | grep -oE '"message": "[^"]*"' | head -1 | cut -d'"' -f4)
@@ -182,7 +170,8 @@ ${LINE}
     fail "${code:-Lỗi không rõ}: ${msg:-$(echo "$out" | tail -n 1)}" "$hint"
   fi
 
-  [[ "$attempt" -lt "$MAX_ATTEMPTS" ]] && sleep "$INTERVAL"
+  sleep "$INTERVAL"
 done
 
-waiting "Hết chỗ (Out of capacity)"
+echo "Hết ${RUN_MINUTES} phút của lần chạy này (đã thử $attempt lượt). Lần chạy kế tiếp sẽ tự tiếp tục."
+finish waiting

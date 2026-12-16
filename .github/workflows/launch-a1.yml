@@ -2,10 +2,9 @@ name: Tạo máy Oracle A1
 
 on:
   schedule:
-    # Repo Public: không giới hạn phút. Mỗi 5 phút, mỗi lần thử 3 lượt cách 90 giây ≈ thử liên tục
-    # mà không gọi Oracle quá dày (tránh Too Many Requests).
-    # Nếu repo Private (2.000 phút/tháng): đổi thành "17 * * * *", MAX_ATTEMPTS "1", RUN_EVERY_MIN "60".
-    - cron: "*/5 * * * *"
+    # Mỗi lần chạy tự lặp liên tục ~55 phút. Lịch này chỉ để khởi động lại lần chạy mới
+    # (lịch của GitHub hay bị trễ, nên đặt dày để không bị hở lâu).
+    - cron: "*/10 * * * *"
   workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
 
 # Không cho 2 lần chạy chồng lên nhau
@@ -20,7 +19,7 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 75
     steps:
       - name: Tải code
         id: checkout
@@ -75,11 +74,10 @@ jobs:
           OCPUS: "2"
           MEMORY_GB: "12"
           BOOT_GB: "200"
-          MAX_ATTEMPTS: "3"
+          RUN_MINUTES: "55"       # mỗi lần chạy lặp liên tục bao nhiêu phút
           INTERVAL: "90"          # giây giữa 2 lượt thử (đừng để dưới 60)
+          NOTIFY_EVERY: "3"       # cứ 3 lượt "hết chỗ" gửi 1 tin Telegram
           BACKOFF_429: "600"      # bị Too Many Requests thì nghỉ 10 phút
-          RUN_EVERY_MIN: "5"               # khớp với cron ở trên
-          WAITING_NOTIFY_EVERY_MIN: "0"    # tin "chưa có máy": "0" = mỗi lần chạy đều nhắn; "60" = khoảng mỗi giờ 1 tin
         run: bash scripts/launch-a1.sh
 
       # Có máy rồi, hoặc gặp lỗi thật → tắt workflow để không chạy/nhắn tin thêm
