@@ -5,11 +5,11 @@ Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, khôn
 - **Repo Private (đang dùng):** mỗi giờ thử 1 lần, khoảng 1.440 / 2.000 phút miễn phí mỗi tháng.
 - **Repo Public:** chạy không giới hạn phút. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"*/5 * * * *"` và `MAX_ATTEMPTS` thành `"4"` để có máy nhanh hơn nhiều.
 
-Telegram sẽ nhắn cho bạn khi:
+Sau **mỗi lần chạy**, Telegram nhắn cho bạn:
 - ✅ **Tạo máy thành công**: kèm địa chỉ IP và lệnh SSH. Workflow tự tắt.
 - ❌ **Gặp lỗi thật** (sai chìa khoá, hết hạn mức...): kèm nội dung lỗi. Workflow tự tạm dừng để không nhắn liên tục.
 
-Lúc Oracle còn báo "hết chỗ" thì **không nhắn**, để bạn khỏi bị spam.
+- ⏳ **Vẫn hết chỗ**: kèm giờ thử, tự thử lại ở lần chạy sau.
 
 > Bạn vẫn phải làm xong **Bước 1, 2** trong hướng dẫn gốc (tạo SSH key, tạo mạng VCN). Bước 3 (Cloud Shell) thì bỏ qua.
 

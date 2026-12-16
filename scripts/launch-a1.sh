@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Thử tạo máy chủ ARM miễn phí (Always Free) trên Oracle Cloud.
 # Chạy trên GitHub Actions: mỗi lần chạy thử tối đa MAX_ATTEMPTS lần, cách nhau INTERVAL giây.
-# Báo Telegram khi tạo thành công hoặc gặp lỗi thật (không báo mỗi lần "hết chỗ").
+# Báo Telegram sau mỗi lần chạy: thành công, vẫn hết chỗ, hoặc gặp lỗi.
 set -u
 
 DISPLAY_NAME="${DISPLAY_NAME:-vm-a1}"
@@ -39,6 +39,16 @@ export OCI_CLI_REGION="$HOME_REGION"
 echo "Home region : $HOME_REGION"
 
 [[ -s "$SSH_KEY_FILE" ]] || fail "Thiếu secret SSH_PUBLIC_KEY"
+# Làm sạch key: bỏ ký tự xuống dòng Windows, dấu ngoặc, khoảng trắng thừa; lấy dòng ssh-... đầu tiên
+CLEAN_KEY=$(tr -d '\r"'"'"'' < "$SSH_KEY_FILE" | sed 's/^[[:space:]]*//' \
+  | grep -m1 -E '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)) AAAA[0-9A-Za-z+/=]+' || true)
+if [[ -z "$CLEAN_KEY" ]]; then
+  grep -q "PRIVATE KEY" "$SSH_KEY_FILE" \
+    && fail "Secret SSH_PUBLIC_KEY đang chứa CHÌA KHOÁ RIÊNG. Hãy dán dòng trong file ocracle_vps.pub (bắt đầu bằng ssh-ed25519 AAAA...)" \
+    || fail "Secret SSH_PUBLIC_KEY sai định dạng. Phải là 1 dòng bắt đầu bằng ssh-ed25519 AAAA... (lấy bằng lệnh: Get-Content \"\$HOME\\.ssh\\ocracle_vps.pub\")"
+fi
+printf '%s\n' "$CLEAN_KEY" > "$SSH_KEY_FILE"
+echo "SSH key     : ${CLEAN_KEY%% *} (hợp lệ)"
 
 EXISTING=$(oci compute instance list --compartment-id "$COMPARTMENT_ID" --display-name "$DISPLAY_NAME" \
   --query 'data[?"lifecycle-state"!=`TERMINATED`] | [0].id' --raw-output 2>/dev/null)
@@ -94,11 +104,14 @@ Workflow đã tự tắt."
     finish created
   elif echo "$out" | grep -qi "capacity"; then
     echo "   Oracle đang hết chỗ"
+    [[ "$attempt" -eq "$MAX_ATTEMPTS" ]] && tg "⏳ Oracle A1: $(TZ=Asia/Ho_Chi_Minh date '+%H:%M %d/%m') vẫn hết chỗ ($OCPUS CPU / $MEMORY_GB GB). Sẽ tự thử lại sau khoảng 1 giờ."
   elif echo "$out" | grep -qi "TooManyRequests"; then
     echo "   Thử quá nhiều lần, để lần chạy sau"
+    tg "⏳ Oracle A1: Oracle báo gọi quá nhiều lần, sẽ thử lại ở lần chạy sau."
     finish waiting
   elif echo "$out" | grep -qE '"status": 5[0-9][0-9]|timed out|RequestException|ConnectionError'; then
     echo "   Lỗi tạm thời từ Oracle/mạng, để lần chạy sau"
+    tg "⏳ Oracle A1: lỗi tạm thời từ Oracle/mạng, sẽ thử lại ở lần chạy sau."
     finish waiting
   else
     detail=$(echo "$out" | grep -E '"(code|message)"' | sed 's/^ *//' | head -n 2)
