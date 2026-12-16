@@ -2,7 +2,7 @@
 
 Thay cho **Bước 4** trong hướng dẫn: GitHub tự thử tạo máy, không cần mở máy tính hay Cloud Shell.
 
-- **Repo Public (đang dùng):** cứ khoảng 5 phút chạy 1 lần, mỗi lần thử 4 lượt cách nhau 1 phút, gần như thử liên tục. Repo Public không giới hạn số phút chạy.
+- **Repo Public (đang dùng):** cứ khoảng 5 phút chạy 1 lần, mỗi lần thử 3 lượt cách nhau 90 giây. Nếu Oracle báo "Too Many Requests" thì tự nghỉ 10 phút. Repo Public không giới hạn số phút chạy.
 - **Repo Private:** chỉ có 2.000 phút/tháng. Trong `.github/workflows/launch-a1.yml`, đổi `cron` thành `"17 * * * *"`, `MAX_ATTEMPTS` thành `"1"`, `RUN_EVERY_MIN` thành `"60"`.
 
 Sau **mỗi lần chạy**, Telegram nhắn cho bạn:

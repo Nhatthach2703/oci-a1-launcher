@@ -9,7 +9,8 @@ OCPUS="${OCPUS:-2}"
 MEMORY_GB="${MEMORY_GB:-12}"
 BOOT_GB="${BOOT_GB:-200}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-4}"
-INTERVAL="${INTERVAL:-60}"
+INTERVAL="${INTERVAL:-90}"
+BACKOFF_429="${BACKOFF_429:-600}"   # bị Oracle báo Too Many Requests thì nghỉ bao nhiêu giây
 RUN_EVERY_MIN="${RUN_EVERY_MIN:-60}"            # workflow chạy mỗi bao nhiêu phút (khớp với cron)
 WAITING_NOTIFY_EVERY_MIN="${WAITING_NOTIFY_EVERY_MIN:-60}"  # tin "chưa có máy" gửi mỗi bao nhiêu phút (0 = mỗi lần chạy)
 SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/oci_vps.pub}"
@@ -26,6 +27,8 @@ mask "$COMPARTMENT_ID"
 SPEC="${OCPUS} CPU · ${MEMORY_GB} GB RAM · ${BOOT_GB} GB"
 
 next_run() {
+  local pause="${1:-0}"
+  if (( pause > 0 )); then echo "khoảng $(( pause / 60 + RUN_EVERY_MIN )) phút nữa (tạm nghỉ để Oracle bớt chặn)"; return; fi
   if (( RUN_EVERY_MIN >= 60 )); then echo "khoảng $(( RUN_EVERY_MIN / 60 )) giờ nữa"
   else echo "khoảng ${RUN_EVERY_MIN} phút nữa (liên tục)"; fi
 }
@@ -52,18 +55,24 @@ ${LINE}
   finish error 1
 }
 
+# waiting "<lý do>" [số giây tạm nghỉ trước khi kết thúc]
 waiting() {
+  local pause="${2:-0}"
   echo "   $1"
   if ! should_notify_waiting; then
     echo "   (Không nhắn Telegram lần này, chỉ nhắn khoảng mỗi ${WAITING_NOTIFY_EVERY_MIN} phút)"
-    finish waiting
-  fi
+  else
   tg_send "⏳ <b>CHƯA CÓ MÁY</b>
 ${LINE}
 📍 <b>Oracle:</b> $(esc "$1")
 ⚙️ <b>Cấu hình:</b> ${SPEC}
 🕒 <b>Lúc thử:</b> $(now_vn)
-⏭ <b>Thử lại:</b> $(next_run)$( (( WAITING_NOTIFY_EVERY_MIN > RUN_EVERY_MIN )) && printf '\n🔕 <i>Tin này gửi khoảng mỗi %s phút; có máy sẽ báo ngay.</i>' "$WAITING_NOTIFY_EVERY_MIN")"
+⏭ <b>Thử lại:</b> $(next_run "$pause")$( (( WAITING_NOTIFY_EVERY_MIN > RUN_EVERY_MIN )) && printf '\n🔕 <i>Tin này gửi khoảng mỗi %s phút; có máy sẽ báo ngay.</i>' "$WAITING_NOTIFY_EVERY_MIN")"
+  fi
+  if (( pause > 0 )); then
+    echo "   Tạm nghỉ $(( pause / 60 )) phút để Oracle bớt chặn..."
+    sleep "$pause"
+  fi
   finish waiting
 }
 
@@ -117,7 +126,8 @@ echo "Cấu hình    : $SPEC"
 for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   echo "[$(date '+%F %T')] Lần thử #$attempt/$MAX_ATTEMPTS ..."
 
-  out=$(oci compute instance launch \
+  # --no-retry: không để OCI CLI tự gọi lại liên tục (dễ bị Too Many Requests)
+  out=$(oci compute instance launch --no-retry \
     --compartment-id "$COMPARTMENT_ID" \
     --availability-domain "$AD" \
     --shape "VM.Standard.A1.Flex" \
@@ -156,7 +166,7 @@ ${LINE}
     echo "   Oracle đang hết chỗ"
     [[ "$attempt" -eq "$MAX_ATTEMPTS" ]] && waiting "Hết chỗ (Out of capacity)"
   elif echo "$out" | grep -qi "TooManyRequests"; then
-    waiting "Gọi quá nhiều lần (Too Many Requests)"
+    waiting "Gọi quá nhiều lần (Too Many Requests)" "$BACKOFF_429"
   elif echo "$out" | grep -qE '"status": 5[0-9][0-9]|timed out|RequestException|ConnectionError'; then
     waiting "Lỗi tạm thời từ Oracle/mạng"
   else

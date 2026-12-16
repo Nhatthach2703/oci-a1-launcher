@@ -2,7 +2,8 @@ name: Tạo máy Oracle A1
 
 on:
   schedule:
-    # Repo Public: không giới hạn phút. Mỗi 5 phút, mỗi lần thử 4 lượt cách 1 phút ≈ thử liên tục.
+    # Repo Public: không giới hạn phút. Mỗi 5 phút, mỗi lần thử 3 lượt cách 90 giây ≈ thử liên tục
+    # mà không gọi Oracle quá dày (tránh Too Many Requests).
     # Nếu repo Private (2.000 phút/tháng): đổi thành "17 * * * *", MAX_ATTEMPTS "1", RUN_EVERY_MIN "60".
     - cron: "*/5 * * * *"
   workflow_dispatch:         # cho phép bấm "Run workflow" bằng tay
@@ -19,7 +20,7 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Tải code
         id: checkout
@@ -74,8 +75,9 @@ jobs:
           OCPUS: "2"
           MEMORY_GB: "12"
           BOOT_GB: "200"
-          MAX_ATTEMPTS: "4"
-          INTERVAL: "60"
+          MAX_ATTEMPTS: "3"
+          INTERVAL: "90"          # giây giữa 2 lượt thử (đừng để dưới 60)
+          BACKOFF_429: "600"      # bị Too Many Requests thì nghỉ 10 phút
           RUN_EVERY_MIN: "5"               # khớp với cron ở trên
           WAITING_NOTIFY_EVERY_MIN: "0"    # tin "chưa có máy": "0" = mỗi lần chạy đều nhắn; "60" = khoảng mỗi giờ 1 tin
         run: bash scripts/launch-a1.sh
