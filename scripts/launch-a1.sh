@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Thử tạo máy chủ ARM miễn phí (Always Free) trên Oracle Cloud.
 # Chạy trên GitHub Actions: mỗi lần chạy lặp liên tục trong RUN_MINUTES phút, mỗi lượt cách INTERVAL giây.
-# Báo Telegram: cứ NOTIFY_EVERY lượt hết chỗ gửi 1 tin; thành công / lỗi / Too Many Requests gửi ngay.
+# Bị Oracle chặn (429 Too Many Requests) thì nghỉ tăng dần BACKOFF_MIN → BACKOFF_MAX.
+# Báo Telegram: cứ NOTIFY_EVERY lượt gửi 1 tin tổng hợp; thành công / lỗi gửi ngay.
 set -u
 
 DISPLAY_NAME="${DISPLAY_NAME:-vm-a1}"
@@ -9,9 +10,10 @@ OCPUS="${OCPUS:-2}"
 MEMORY_GB="${MEMORY_GB:-12}"
 BOOT_GB="${BOOT_GB:-200}"
 RUN_MINUTES="${RUN_MINUTES:-55}"     # mỗi lần chạy lặp liên tục bao nhiêu phút
-INTERVAL="${INTERVAL:-90}"           # giây giữa 2 lượt thử
-NOTIFY_EVERY="${NOTIFY_EVERY:-3}"    # cứ bao nhiêu lượt "hết chỗ" thì gửi 1 tin Telegram
-BACKOFF_429="${BACKOFF_429:-600}"    # bị Oracle báo Too Many Requests thì nghỉ bao nhiêu giây
+INTERVAL="${INTERVAL:-180}"          # giây giữa 2 lượt thử bình thường
+NOTIFY_EVERY="${NOTIFY_EVERY:-3}"    # cứ bao nhiêu lượt thử thì gửi 1 tin Telegram tổng hợp
+BACKOFF_MIN="${BACKOFF_MIN:-300}"    # bị 429 lần đầu: nghỉ bao nhiêu giây
+BACKOFF_MAX="${BACKOFF_MAX:-900}"    # bị 429 liên tiếp: nghỉ tăng gấp đôi, tối đa bao nhiêu giây
 SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/oci_vps.pub}"
 COMPARTMENT_ID="${OCI_TENANCY:?Thiếu secret OCI_TENANCY_OCID}"
 OUT_FILE="${GITHUB_OUTPUT:-/dev/null}"
@@ -25,15 +27,21 @@ mask "$COMPARTMENT_ID"
 
 SPEC="${OCPUS} CPU · ${MEMORY_GB} GB RAM · ${BOOT_GB} GB"
 
-# waiting_msg "<lý do>" "<thử lại>"
+fmt_wait() { local t=$1; (( t % 60 == 0 )) && echo "$(( t / 60 )) phút" || echo "${t} giây"; }
+
+# Tin tổng hợp sau mỗi NOTIFY_EVERY lượt
 waiting_msg() {
+  local stats="Hết chỗ: ${n_cap} lượt"
+  (( n_429 > 0 )) && stats+=" · Bị chặn (429): ${n_429} lượt"
+  (( n_tmp > 0 )) && stats+=" · Lỗi tạm thời: ${n_tmp} lượt"
   tg_send "⏳ <b>CHƯA CÓ MÁY</b>
 ${LINE}
-📍 <b>Oracle:</b> $(esc "$1")
+📍 <b>${NOTIFY_EVERY} lượt vừa rồi:</b> ${stats}
 ⚙️ <b>Cấu hình:</b> ${SPEC}
-🔁 <b>Đã thử:</b> ${attempt} lượt (lần chạy này)
+🔁 <b>Tổng đã thử:</b> ${attempt} lượt (lần chạy này)
 🕒 <b>Lúc:</b> $(now_vn)
-⏭ <b>Thử lại:</b> $2"
+⏭ <b>Lượt tiếp:</b> sau $(fmt_wait "$1")$( (( $1 > INTERVAL )) && printf ' (đang nghỉ vì Oracle chặn)')"
+  n_cap=0; n_429=0; n_tmp=0; since_notify=0
 }
 
 # status: created | waiting | error
@@ -100,7 +108,8 @@ echo "Cấu hình    : $SPEC"
 
 START=$(date +%s)
 attempt=0
-since_notify=0
+since_notify=0; n_cap=0; n_429=0; n_tmp=0
+backoff=$BACKOFF_MIN
 while (( $(date +%s) - START < RUN_MINUTES * 60 )); do
   attempt=$((attempt + 1))
   echo "[$(date '+%F %T')] Lần thử #$attempt ..."
@@ -143,20 +152,14 @@ ${LINE}
     finish created
   elif echo "$out" | grep -qi "capacity"; then
     echo "   Oracle đang hết chỗ"
-    since_notify=$((since_notify + 1))
-    if (( since_notify >= NOTIFY_EVERY )); then
-      waiting_msg "Hết chỗ (Out of capacity)" "liên tục, mỗi ${INTERVAL} giây 1 lượt"
-      since_notify=0
-    fi
+    n_cap=$((n_cap + 1)); wait_s=$INTERVAL; backoff=$BACKOFF_MIN
   elif echo "$out" | grep -qi "TooManyRequests"; then
-    echo "   Gọi quá nhiều lần, nghỉ $(( BACKOFF_429 / 60 )) phút"
-    waiting_msg "Gọi quá nhiều lần (Too Many Requests)" "sau $(( BACKOFF_429 / 60 )) phút nữa (tạm nghỉ để Oracle bớt chặn)"
-    since_notify=0
-    sleep "$BACKOFF_429"
-    continue
+    n_429=$((n_429 + 1)); wait_s=$backoff
+    echo "   Bị Oracle chặn (Too Many Requests), nghỉ $(fmt_wait "$wait_s")"
+    backoff=$(( backoff * 2 > BACKOFF_MAX ? BACKOFF_MAX : backoff * 2 ))
   elif echo "$out" | grep -qE '"status": 5[0-9][0-9]|timed out|RequestException|ConnectionError'; then
     echo "   Lỗi tạm thời từ Oracle/mạng"
-    since_notify=$((since_notify + 1))
+    n_tmp=$((n_tmp + 1)); wait_s=$INTERVAL
   else
     code=$(echo "$out" | grep -oE '"code": "[^"]*"' | head -1 | cut -d'"' -f4)
     msg=$(echo "$out" | grep -oE '"message": "[^"]*"' | head -1 | cut -d'"' -f4)
@@ -170,7 +173,9 @@ ${LINE}
     fail "${code:-Lỗi không rõ}: ${msg:-$(echo "$out" | tail -n 1)}" "$hint"
   fi
 
-  sleep "$INTERVAL"
+  since_notify=$((since_notify + 1))
+  (( since_notify >= NOTIFY_EVERY )) && waiting_msg "$wait_s"
+  sleep "$wait_s"
 done
 
 echo "Hết ${RUN_MINUTES} phút của lần chạy này (đã thử $attempt lượt). Lần chạy kế tiếp sẽ tự tiếp tục."

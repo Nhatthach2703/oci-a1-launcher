@@ -80,9 +80,10 @@ jobs:
           MEMORY_GB: "12"
           BOOT_GB: "200"
           RUN_MINUTES: ${{ inputs.run_minutes || '55' }}   # mỗi lần chạy lặp liên tục bao nhiêu phút
-          INTERVAL: "90"          # giây giữa 2 lượt thử (đừng để dưới 60)
-          NOTIFY_EVERY: "3"       # cứ 3 lượt "hết chỗ" gửi 1 tin Telegram
-          BACKOFF_429: "600"      # bị Too Many Requests thì nghỉ 10 phút
+          INTERVAL: "180"         # giây giữa 2 lượt thử (Oracle hay chặn nếu dưới ~2-3 phút)
+          NOTIFY_EVERY: "3"       # cứ 3 lượt gửi 1 tin Telegram tổng hợp
+          BACKOFF_MIN: "300"      # bị Too Many Requests: nghỉ 5 phút,
+          BACKOFF_MAX: "900"      #   bị tiếp thì 10, rồi tối đa 15 phút
         run: bash scripts/launch-a1.sh
 
       # Có máy rồi, hoặc gặp lỗi thật → tắt workflow để không chạy/nhắn tin thêm
